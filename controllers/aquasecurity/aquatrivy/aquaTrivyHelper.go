@@ -44,6 +44,8 @@ func (enf *AquaTrivyHelper) CreateTrivyClusterRole(name string, namespace string
 			Resources: []string{
 				"configmaps",
 				"limitranges",
+				"persistentvolumeclaims",
+				"persistentvolumes",
 				"pods",
 				"replicationcontrollers",
 				"resourcequotas",
