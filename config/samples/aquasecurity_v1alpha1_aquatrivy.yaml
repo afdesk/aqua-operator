@@ -8,7 +8,7 @@ spec:
     serviceAccount: trivy-operator
     version: "0.34.0"
   config:
-    imagePullSecret: trivy-registry
+    imagePullSecret: aqua-registry
   image:
     registry: docker.io/aquasec
     repository: trivy-operator

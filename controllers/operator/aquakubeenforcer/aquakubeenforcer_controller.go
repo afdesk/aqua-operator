@@ -281,7 +281,7 @@ func (r *AquaKubeEnforcerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 				ServiceAccount: consts.TrivyServiceAccount,
 			},
 			Config: operatorv1alpha1.AquaStarboardConfig{
-				ImagePullSecret: "trivy-registry",
+				ImagePullSecret: "aqua-registry",
 			},
 			TrivyService: defaultService,
 			ImageData:    defaultService.ImageData,
