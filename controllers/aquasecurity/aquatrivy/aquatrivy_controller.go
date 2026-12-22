@@ -30,6 +30,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"reflect"
@@ -334,6 +335,11 @@ func (r *AquaTrivyReconciler) addTrivyClusterRole(cr *aquasecurityv1alpha1.AquaT
 		return reconcile.Result{}, err
 	}
 
+	if err := checkTrivyClusterObjectControlled(cr, found, "ClusterRole"); err != nil {
+		reqLogger.Error(err, "Aqua Trivy: ClusterRole belongs to someone else", "ClusterRole.Name", found.Name)
+		return reconcile.Result{}, err
+	}
+
 	equal, err := k8s.CompareByHash(crole.Rules, found.Rules)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -415,6 +421,11 @@ func (r *AquaTrivyReconciler) addTrivyClusterRoleBinding(cr *aquasecurityv1alpha
 		return reconcile.Result{}, err
 	}
 
+	if err := checkTrivyClusterObjectControlled(cr, found, "ClusterRoleBinding"); err != nil {
+		reqLogger.Error(err, "Aqua Trivy: ClusterRoleBinding belongs to someone else", "ClusterRoleBinding.Name", found.Name)
+		return reconcile.Result{}, err
+	}
+
 	// The binding keeps its name across namespaces and service accounts; point it at the current one
 	if !equality.Semantic.DeepEqual(found.Subjects, crb.Subjects) {
 		found.Subjects = crb.Subjects
@@ -430,15 +441,36 @@ func (r *AquaTrivyReconciler) addTrivyClusterRoleBinding(cr *aquasecurityv1alpha
 	return reconcile.Result{Requeue: true}, nil
 }
 
-// removeTrivyClusterObjects deletes the trivy ClusterRoleBinding and ClusterRole; one that is already gone counts as removed
+// checkTrivyClusterObjectControlled returns an error when a cluster-scoped trivy object with our name exists
+// but this AquaTrivy doesn't control it. The names are the ones the upstream trivy-operator chart uses, so the
+// object may belong to a trivy-operator installed some other way, or to an AquaTrivy in another namespace;
+// taking it over would break that install.
+func checkTrivyClusterObjectControlled(cr *aquasecurityv1alpha1.AquaTrivy, found client.Object, kind string) error {
+	if metav1.IsControlledBy(found, cr) {
+		return nil
+	}
+	return fmt.Errorf("%s %q already exists and is not managed by AquaTrivy %s/%s; remove the other trivy-operator installation, or delete the %s if it is left over",
+		kind, found.GetName(), cr.Namespace, cr.Name, kind)
+}
+
+// removeTrivyClusterObjects deletes the trivy ClusterRoleBinding and ClusterRole this AquaTrivy controls; one that
+// is already gone counts as removed, and one that belongs to someone else is left alone
 func (r *AquaTrivyReconciler) removeTrivyClusterObjects(cr *aquasecurityv1alpha1.AquaTrivy) error {
-	// Delete needs only the names, so the service account is left empty; infra may not be set yet
-	trivyHelper := newAquaTrivyHelper(cr)
 	objects := []client.Object{
-		trivyHelper.CreateClusterRoleBinding(cr.Name, cr.Namespace, "trivy-operator", "ke-crb", "", "trivy-operator"),
-		trivyHelper.CreateTrivyClusterRole(cr.Name, cr.Namespace),
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "trivy-operator"}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "trivy-operator"}},
 	}
 	for _, obj := range objects {
+		err := r.Client.Get(context.TODO(), types.NamespacedName{Name: obj.GetName()}, obj)
+		if errors.IsNotFound(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if !metav1.IsControlledBy(obj, cr) {
+			log.Info("Aqua Trivy: Keeping cluster object it doesn't control", "Name", obj.GetName())
+			continue
+		}
 		if err := r.Client.Delete(context.TODO(), obj); client.IgnoreNotFound(err) != nil {
 			log.Error(err, "Aqua Trivy: Failed to remove cluster object", "Name", obj.GetName())
 			return err
