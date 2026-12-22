@@ -691,24 +691,24 @@ func (enf *AquaKubeEnforcerHelper) CreateMutatingWebhook(cr, namespace, name, ap
 	return mutateWebhook
 }
 
-func (enf *AquaKubeEnforcerHelper) CreateKEConfigMap(cr, namespace, name, app, gwAddress, clusterName string, starboard bool) *corev1.ConfigMap {
+// CreateKEConfigMap builds the KubeEnforcer ConfigMap; scanner says whether the KubeEnforcer deploys a
+// scanner (Starboard or Trivy), whose config audit reports KE then watches
+func (enf *AquaKubeEnforcerHelper) CreateKEConfigMap(cr, namespace, name, app, gwAddress, clusterName string, scanner bool) *corev1.ConfigMap {
 	configMapData := map[string]string{
-		"AQUA_ENABLE_CACHE":              "yes",
-		"AQUA_CACHE_EXPIRATION_PERIOD":   "60",
-		"TLS_SERVER_CERT_FILEPATH":       "/certs/aqua_ke.crt",
-		"TLS_SERVER_KEY_FILEPATH":        "/certs/aqua_ke.key",
-		"AQUA_GATEWAY_SECURE_ADDRESS":    gwAddress,
-		"AQUA_TLS_PORT":                  "8443",
-		"CLUSTER_NAME":                   clusterName,
-		"AQUA_WATCH_CONFIG_AUDIT_REPORT": "true",
-		"AQUA_LOGICAL_NAME":              "",
-		"SCALOCK_LOG_LEVEL":              "INFO",
-		"AQUA_HEALTH_MONITOR_PORT":       "8080",
-		"AQUA_KB_SCAN_TAINTED_NODES":     "true",
-		"AQUA_NODE_LABELS_TO_SKIP_KB":    "",
-		"AQUA_KAP_ADD_ALL_CONTROL":       "true",
+		"AQUA_ENABLE_CACHE":            "yes",
+		"AQUA_CACHE_EXPIRATION_PERIOD": "60",
+		"TLS_SERVER_CERT_FILEPATH":     "/certs/aqua_ke.crt",
+		"TLS_SERVER_KEY_FILEPATH":      "/certs/aqua_ke.key",
+		"AQUA_GATEWAY_SECURE_ADDRESS":  gwAddress,
+		"AQUA_TLS_PORT":                "8443",
+		"CLUSTER_NAME":                 clusterName,
+		"AQUA_LOGICAL_NAME":            "",
+		"SCALOCK_LOG_LEVEL":            "INFO",
+		"AQUA_HEALTH_MONITOR_PORT":     "8080",
+		"AQUA_KB_SCAN_TAINTED_NODES":   "true",
+		"AQUA_NODE_LABELS_TO_SKIP_KB":  "",
 	}
-	if starboard {
+	if scanner {
 		configMapData["AQUA_KAP_ADD_ALL_CONTROL"] = "true"
 		configMapData["AQUA_WATCH_CONFIG_AUDIT_REPORT"] = "true"
 	}

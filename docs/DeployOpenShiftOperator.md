@@ -698,14 +698,16 @@ spec:
   mutatingWebhookTimeout: <<TIMEOUT_INTEGER_IN_SECONDS>>
   validatingWebhookTimeout: <<TIMEOUT_INTEGER_IN_SECONDS>>
   token: <<KUBE_ENFORCER_GROUP_TOKEN>>            # Optional: The KubeEnforcer group token (if not provided manual approval will be required)
-  starboard:
+  trivy:                                          # Optional: deploy trivy-operator
     infra:
-      serviceAccount: starboard-operator
+      serviceAccount: trivy-operator
     config:
-      imagePullSecret: starboard-registry
+      imagePullSecret: aqua-registry
     deploy:
       replicas: 1
 ```
+
+The `trivy` section deploys trivy-operator next to the KubeEnforcer. To deploy starboard-operator instead, replace it with a `starboard` section (`infra.serviceAccount: starboard-operator`, `config.imagePullSecret: starboard-registry`, `deploy.replicas: 1`). With neither section, the KubeEnforcer runs without a scanner, and removing the section later removes the scanner it deployed.
 
 #### Example: Deploy the Aqua Scanner
 

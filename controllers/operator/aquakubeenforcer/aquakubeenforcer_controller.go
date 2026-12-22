@@ -276,29 +276,9 @@ func (r *AquaKubeEnforcerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			return reconcile.Result{}, err
 		}
 	} else {
-		// default to Trivy if no scanner specified
-		defaultService := &operatorv1alpha1.AquaService{
-			Replicas: 1,
-			ImageData: &operatorv1alpha1.AquaImage{
-				Registry:   "docker.io/aquasec",
-				Repository: "trivy-operator",
-				PullPolicy: "IfNotPresent",
-				Tag:        consts.TrivyVersion,
-			},
-		}
-		instance.Spec.DeployTrivy = &operatorv1alpha1.AquaTrivyDetails{
-			AllowAnyVersion: true,
-			Infrastructure: &operatorv1alpha1.AquaInfrastructure{
-				Version:        consts.TrivyVersion,
-				ServiceAccount: consts.TrivyServiceAccount,
-			},
-			Config: operatorv1alpha1.AquaStarboardConfig{
-				ImagePullSecret: "aqua-registry",
-			},
-			TrivyService: defaultService,
-			ImageData:    defaultService.ImageData,
-		}
-		_, err = r.installAquaTrivy(instance)
+		// No scanner section: the KubeEnforcer runs without a scanner, as it did before Trivy support.
+		// Remove a scanner it deployed earlier, so taking the section out turns the scanner off.
+		err = r.removeAquaTrivy(instance)
 		if err != nil {
 			return reconcile.Result{}, err
 		}
@@ -997,24 +977,20 @@ func (r *AquaKubeEnforcerReconciler) addKEConfigMap(cr *operatorv1alpha1.AquaKub
 
 	// Define a new ClusterRoleBinding object
 	enforcerHelper := newAquaKubeEnforcerHelper(cr)
-	deployStarboard := false
-	if cr.Spec.DeployStarboard != nil {
-		deployStarboard = true
-	}
 	configMap := enforcerHelper.CreateKEConfigMap(cr.Name,
 		cr.Namespace,
 		"aqua-csp-kube-enforcer",
 		"ke-configmap",
 		cr.Spec.Config.GatewayAddress,
 		cr.Spec.Config.ClusterName,
-		deployStarboard)
+		keScanner(cr) != "")
 	// Adding configmap to the hashed data, for restart pods if token is changed
 	hash, err := extra.GenerateMD5ForSpec(configMap.Data)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
 	// KE looks for the scanner only when it starts, so the scanner is part of the checksum: a switch
-	// between Starboard and Trivy restarts the KE pod, and KE then writes the policies for the new scanner
+	// between Starboard, Trivy and no scanner restarts the KE pod, and KE then writes the policies for it
 	cr.Spec.ConfigMapChecksum += hash + keScanner(cr)
 
 	// Set AquaKubeEnforcer instance as the owner and controller
@@ -1282,18 +1258,22 @@ func (r *AquaKubeEnforcerReconciler) installAquaStarboard(cr *operatorv1alpha1.A
 	return reconcile.Result{Requeue: true, RequeueAfter: time.Duration(0)}, nil
 }
 
-// keScanner names the scanner the KubeEnforcer installs: Starboard only when the CR has a starboard
-// section and no trivy section, otherwise Trivy (the same choice Reconcile makes)
+// keScanner names the scanner the KubeEnforcer installs, making the same choice Reconcile makes: Trivy
+// when the CR has a trivy section, otherwise Starboard when it has a starboard section, otherwise none ("")
 func keScanner(cr *operatorv1alpha1.AquaKubeEnforcer) string {
-	if cr.Spec.DeployTrivy == nil && cr.Spec.DeployStarboard != nil {
+	switch {
+	case cr.Spec.DeployTrivy != nil:
+		return "trivy"
+	case cr.Spec.DeployStarboard != nil:
 		return "starboard"
+	default:
+		return ""
 	}
-	return "trivy"
 }
 
-// removeAquaStarboard deletes the AquaStarboard this KubeEnforcer created before it moved to Trivy, so
-// starboard-operator and trivy-operator don't run side by side. An AquaStarboard the KubeEnforcer
-// doesn't control is left alone.
+// removeAquaStarboard deletes the AquaStarboard this KubeEnforcer created when it no longer deploys
+// Starboard: after a move to Trivy, so starboard-operator and trivy-operator don't run side by side, or
+// after the starboard section is taken out. An AquaStarboard the KubeEnforcer doesn't control is left alone.
 func (r *AquaKubeEnforcerReconciler) removeAquaStarboard(cr *operatorv1alpha1.AquaKubeEnforcer) error {
 	found := &v1alpha1.AquaStarboard{}
 	err := r.Client.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}, found)
@@ -1319,13 +1299,14 @@ func (r *AquaKubeEnforcerReconciler) removeAquaStarboard(cr *operatorv1alpha1.Aq
 		}
 	}
 
-	log.Info("Aqua KubeEnforcer: Removing AquaStarboard, Trivy replaces it", "AquaStarboard.Namespace", found.Namespace, "AquaStarboard.Name", found.Name)
+	log.Info("Aqua KubeEnforcer: Removing AquaStarboard, the KubeEnforcer no longer deploys Starboard", "AquaStarboard.Namespace", found.Namespace, "AquaStarboard.Name", found.Name)
 	return client.IgnoreNotFound(r.Client.Delete(context.TODO(), found))
 }
 
-// removeAquaTrivy deletes the AquaTrivy this KubeEnforcer created before it moved back to Starboard, so
-// trivy-operator and starboard-operator don't run side by side. An AquaTrivy the KubeEnforcer doesn't
-// control is left alone. The AquaTrivy finalizer removes its cluster-scoped RBAC.
+// removeAquaTrivy deletes the AquaTrivy this KubeEnforcer created when it no longer deploys Trivy: after a
+// move back to Starboard, so trivy-operator and starboard-operator don't run side by side, or after the
+// trivy section is taken out. An AquaTrivy the KubeEnforcer doesn't control is left alone. The AquaTrivy
+// finalizer removes its cluster-scoped RBAC.
 func (r *AquaKubeEnforcerReconciler) removeAquaTrivy(cr *operatorv1alpha1.AquaKubeEnforcer) error {
 	found := &v1alpha1.AquaTrivy{}
 	err := r.Client.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}, found)
@@ -1341,7 +1322,7 @@ func (r *AquaKubeEnforcerReconciler) removeAquaTrivy(cr *operatorv1alpha1.AquaKu
 		return nil
 	}
 
-	log.Info("Aqua KubeEnforcer: Removing AquaTrivy, Starboard replaces it", "AquaTrivy.Namespace", found.Namespace, "AquaTrivy.Name", found.Name)
+	log.Info("Aqua KubeEnforcer: Removing AquaTrivy, the KubeEnforcer no longer deploys Trivy", "AquaTrivy.Namespace", found.Namespace, "AquaTrivy.Name", found.Name)
 	return client.IgnoreNotFound(r.Client.Delete(context.TODO(), found))
 }
 

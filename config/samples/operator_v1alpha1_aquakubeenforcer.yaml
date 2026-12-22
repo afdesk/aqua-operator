@@ -26,11 +26,11 @@ spec:
       requests:
         cpu: "SOME VALUE"
         memory: "SOME VALUE"
-  starboard:
+  trivy:                                    # Optional: deploy trivy-operator; leave it out to run without a scanner
     infra:
-      serviceAccount: starboard-operator
+      serviceAccount: trivy-operator
     config:
-      imagePullSecret: starboard-registry
+      imagePullSecret: aqua-registry
     deploy:
       replicas: 1
   env:                                      # Optional: environment variables to add to the kube-enforcer
