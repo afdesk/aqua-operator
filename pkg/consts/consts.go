@@ -59,6 +59,7 @@ const (
 
 	AquaKubeEnforcerFinalizer                          = "aquakubeenforcers.operator.aquasec.com/finalizer"
 	AquaTrivyFinalizer                                 = "aquatrivies.aquasecurity.github.io/finalizer"
+	AquaStarboardFinalizer                             = "aquastarboards.aquasecurity.github.io/finalizer"
 	AquaKubeEnforcerMutantingWebhookConfigurationName  = "kube-enforcer-me-injection-hook-config"
 	AquaKubeEnforcerValidatingWebhookConfigurationName = "kube-enforcer-admission-hook-config"
 	AquaKubeEnforcerClusterRoleName                    = "aqua-kube-enforcer"

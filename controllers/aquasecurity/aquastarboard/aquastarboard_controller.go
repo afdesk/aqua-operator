@@ -32,6 +32,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"reflect"
@@ -92,6 +93,29 @@ func (r *AquaStarboardReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		// Error reading the object - requeue the request.
 		return reconcile.Result{}, err
 	}
+
+	// The starboard ClusterRole and ClusterRoleBindings are cluster-scoped, so the garbage collector doesn't
+	// delete them with the namespaced AquaStarboard; the finalizer does
+	if instance.GetDeletionTimestamp() != nil {
+		if controllerutil.ContainsFinalizer(instance, consts.AquaStarboardFinalizer) {
+			if err := r.removeStarboardClusterObjects(instance); err != nil {
+				return ctrl.Result{}, err
+			}
+			controllerutil.RemoveFinalizer(instance, consts.AquaStarboardFinalizer)
+			if err := r.Update(ctx, instance); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{}, nil
+	}
+
+	if !controllerutil.ContainsFinalizer(instance, consts.AquaStarboardFinalizer) {
+		controllerutil.AddFinalizer(instance, consts.AquaStarboardFinalizer)
+		if err := r.Update(ctx, instance); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	instance = r.updateStarboardObject(instance)
 	r.Client.Update(context.Background(), instance)
 
@@ -562,6 +586,35 @@ func (r *AquaStarboardReconciler) CreateImagePullSecret(cr *aquasecurityv1alpha1
 	// Secret already exists - don't requeue
 	reqLogger.Info("Skip reconcile: Aqua Image Pull Secret Already Exists", "Secret.Namespace", found.Namespace, "Secret.Name", found.Name)
 	return reconcile.Result{Requeue: true}, nil
+}
+
+// removeStarboardClusterObjects deletes the starboard ClusterRole, its ClusterRoleBinding and, on OpenShift, the
+// cluster-reader ClusterRoleBinding. Only objects this AquaStarboard controls are deleted, so a starboard-operator
+// installed some other way keeps its RBAC; one that is already gone counts as removed.
+func (r *AquaStarboardReconciler) removeStarboardClusterObjects(cr *aquasecurityv1alpha1.AquaStarboard) error {
+	objects := []client.Object{
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "starboard-operator"}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: consts.AquaStarboardSAClusterReaderRoleBind}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "starboard-operator"}},
+	}
+	for _, obj := range objects {
+		err := r.Client.Get(context.TODO(), types.NamespacedName{Name: obj.GetName()}, obj)
+		if errors.IsNotFound(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if !metav1.IsControlledBy(obj, cr) {
+			log.Info("Aqua Starboard: Keeping cluster object it doesn't control", "Name", obj.GetName())
+			continue
+		}
+		if err := r.Client.Delete(context.TODO(), obj); client.IgnoreNotFound(err) != nil {
+			log.Error(err, "Aqua Starboard: Failed to remove cluster object", "Name", obj.GetName())
+			return err
+		}
+		log.Info("Aqua Starboard: Removed cluster object", "Name", obj.GetName())
+	}
+	return nil
 }
 
 func (r *AquaStarboardReconciler) CreateClusterReaderRoleBinding(cr *aquasecurityv1alpha1.AquaStarboard) (reconcile.Result, error) {

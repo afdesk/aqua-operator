@@ -1305,6 +1305,19 @@ func (r *AquaKubeEnforcerReconciler) removeAquaStarboard(cr *operatorv1alpha1.Aq
 	if !metav1.IsControlledBy(found, cr) {
 		return nil
 	}
+	if found.GetDeletionTimestamp() != nil {
+		return nil
+	}
+
+	// An AquaStarboard from an operator version without the finalizer may not have it yet: right after an
+	// upgrade this can run before the AquaStarboard controller adds it. Add it here, so the AquaStarboard
+	// controller still removes the starboard cluster RBAC.
+	if !controllerutil.ContainsFinalizer(found, consts.AquaStarboardFinalizer) {
+		controllerutil.AddFinalizer(found, consts.AquaStarboardFinalizer)
+		if err := r.Client.Update(context.TODO(), found); err != nil {
+			return err
+		}
+	}
 
 	log.Info("Aqua KubeEnforcer: Removing AquaStarboard, Trivy replaces it", "AquaStarboard.Namespace", found.Namespace, "AquaStarboard.Name", found.Name)
 	return client.IgnoreNotFound(r.Client.Delete(context.TODO(), found))
