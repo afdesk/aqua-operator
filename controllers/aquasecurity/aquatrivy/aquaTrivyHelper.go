@@ -716,8 +716,9 @@ func (ebf *AquaTrivyHelper) getTrivyEnvVars(cr *aquasecurityv1alpha1.AquaTrivy) 
 			Value: "kube-system",
 		},
 		{
+			// Scan jobs run as this service account; it must be the one the RBAC above is bound to
 			Name:  "OPERATOR_SERVICE_ACCOUNT",
-			Value: "trivy-operator",
+			Value: cr.Spec.Infrastructure.ServiceAccount,
 		},
 		{
 			Name:  "OPERATOR_TARGET_WORKLOADS",
