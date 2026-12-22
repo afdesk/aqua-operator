@@ -271,6 +271,10 @@ func (r *AquaKubeEnforcerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	} else if instance.Spec.DeployStarboard != nil {
 		r.installAquaStarboard(instance)
+		err = r.removeAquaTrivy(instance)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
 	} else {
 		// default to Trivy if no scanner specified
 		defaultService := &operatorv1alpha1.AquaService{
@@ -1303,6 +1307,28 @@ func (r *AquaKubeEnforcerReconciler) removeAquaStarboard(cr *operatorv1alpha1.Aq
 	}
 
 	log.Info("Aqua KubeEnforcer: Removing AquaStarboard, Trivy replaces it", "AquaStarboard.Namespace", found.Namespace, "AquaStarboard.Name", found.Name)
+	return client.IgnoreNotFound(r.Client.Delete(context.TODO(), found))
+}
+
+// removeAquaTrivy deletes the AquaTrivy this KubeEnforcer created before it moved back to Starboard, so
+// trivy-operator and starboard-operator don't run side by side. An AquaTrivy the KubeEnforcer doesn't
+// control is left alone. The AquaTrivy finalizer removes its cluster-scoped RBAC.
+func (r *AquaKubeEnforcerReconciler) removeAquaTrivy(cr *operatorv1alpha1.AquaKubeEnforcer) error {
+	found := &v1alpha1.AquaTrivy{}
+	err := r.Client.Get(context.TODO(), types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}, found)
+	if errors.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(found, cr) {
+		return nil
+	}
+	if found.GetDeletionTimestamp() != nil {
+		return nil
+	}
+
+	log.Info("Aqua KubeEnforcer: Removing AquaTrivy, Starboard replaces it", "AquaTrivy.Namespace", found.Namespace, "AquaTrivy.Name", found.Name)
 	return client.IgnoreNotFound(r.Client.Delete(context.TODO(), found))
 }
 
